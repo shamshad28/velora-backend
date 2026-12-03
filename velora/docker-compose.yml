@@ -1,0 +1,16 @@
+# Local development database only. Do not use these credentials in production.
+services:
+  db:
+    image: postgres:16
+    container_name: velora-db
+    environment:
+      POSTGRES_DB: velora
+      POSTGRES_USER: velora
+      POSTGRES_PASSWORD: velora
+    ports:
+      - "5432:5432"
+    volumes:
+      - velora-pgdata:/var/lib/postgresql/data
+
+volumes:
+  velora-pgdata:

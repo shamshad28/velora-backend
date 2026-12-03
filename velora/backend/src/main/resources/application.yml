@@ -1,0 +1,41 @@
+spring:
+  application:
+    name: velora-backend
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/velora}
+    username: ${DB_USER:velora}
+    password: ${DB_PASSWORD:velora}
+  jpa:
+    hibernate:
+      ddl-auto: validate   # Flyway owns the schema, Hibernate only checks it matches
+    open-in-view: false
+  flyway:
+    enabled: true
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 25MB
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+velora:
+  jwt:
+    # MUST be overridden in production (at least 32 characters).
+    secret: ${JWT_SECRET:dev-only-secret-change-me-please-0123456789}
+    expiration-minutes: 120
+  storage:
+    local-dir: ${STORAGE_DIR:./uploads}
+  frontend-url: ${FRONTEND_URL:http://localhost:5173}
+  cors:
+    allowed-origins: ${CORS_ORIGINS:http://localhost:5173}
