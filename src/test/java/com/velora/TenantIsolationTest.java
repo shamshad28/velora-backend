@@ -1,0 +1,173 @@
+package com.velora;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jayway.jsonpath.JsonPath;
+import com.velora.file.FileRecord;
+import com.velora.file.FileRepository;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+/**
+ * The most important tests in the project: they prove one agency can never touch another agency's data.
+ * Needs Docker running (Testcontainers starts a throw-away Postgres).
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@Testcontainers
+class TenantIsolationTest {
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16");
+
+    @DynamicPropertySource
+    static void props(DynamicPropertyRegistry r) {
+        r.add("velora.storage.local-dir", () -> System.getProperty("java.io.tmpdir") + "/velora-test-uploads");
+    }
+
+    @Autowired MockMvc mvc;
+    @Autowired FileRepository fileRepository;
+    private final ObjectMapper json = new ObjectMapper();
+
+    @Test
+    void otherTenantCannotSeeOrChangeMyProject() throws Exception {
+        String tokenA = registerAgency();
+        String projectId = createProject(tokenA, "Secret project");
+        String tokenB = registerAgency();
+
+        call(get("/api/projects/" + projectId), tokenB, null, 404);
+        call(delete("/api/projects/" + projectId), tokenB, null, 404);
+        call(get("/api/projects/" + projectId + "/tasks"), tokenB, null, 404);
+        call(post("/api/projects/" + projectId + "/tasks"), tokenB, Map.of("title", "hack"), 404);
+        call(get("/api/projects/" + projectId + "/comments"), tokenB, null, 404);
+        assertEquals(0, ((List<?>) JsonPath.read(call(get("/api/projects"), tokenB, null, 200), "$")).size());
+    }
+
+    @Test
+    void otherTenantCannotDownloadMyFile() throws Exception {
+        String tokenA = registerAgency();
+        String projectId = createProject(tokenA, "Files");
+        String res = mvc.perform(multipart("/api/projects/" + projectId + "/files")
+                        .file(new MockMultipartFile("file", "hello.txt", "text/plain", "hi".getBytes()))
+                        .header("Authorization", "Bearer " + tokenA))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String fileId = JsonPath.read(res, "$.id");
+
+        call(get("/api/projects/" + projectId + "/files/" + fileId + "/download"), tokenA, null, 200);
+        call(get("/api/projects/" + projectId + "/files/" + fileId + "/download"), registerAgency(), null, 404);
+    }
+
+    @Test
+    void clientOnlySeesProjectsTheyWereInvitedTo() throws Exception {
+        String admin = registerAgency();
+        String p1 = createProject(admin, "Visible");
+        String p2 = createProject(admin, "Hidden");
+
+        String invite = call(post("/api/projects/" + p1 + "/invitations"), admin, Map.of("email", "client@example.com"), 201);
+        String inviteToken = ((String) JsonPath.read(invite, "$.inviteLink")).split("token=")[1];
+        String client = JsonPath.read(
+                call(post("/api/auth/accept-invite"), null,
+                        Map.of("token", inviteToken, "name", "Client", "password", "password123"), 200),
+                "$.token");
+
+        assertEquals(1, ((List<?>) JsonPath.read(call(get("/api/projects"), client, null, 200), "$")).size());
+        call(get("/api/projects/" + p1), client, null, 200);
+        call(get("/api/projects/" + p2), client, null, 404);
+        call(post("/api/projects"), client, Map.of("title", "nope"), 403);
+        call(post("/api/projects/" + p1 + "/tasks"), client, Map.of("title", "nope"), 403);
+        call(post("/api/projects/" + p1 + "/comments"), client, Map.of("body", "Looks good"), 201);
+    }
+
+    @Test
+    void protectedEndpointsNeedLogin() throws Exception {
+        call(get("/api/projects"), null, null, 401);
+        call(get("/api/users/me"), "not-a-real-token", null, 401);
+    }
+
+    @Test
+    void wrongPasswordIsRejected() throws Exception {
+        String slug = "agency-" + UUID.randomUUID().toString().substring(0, 8);
+        register(slug);
+        call(post("/api/auth/login"), null,
+                Map.of("tenantSlug", slug, "email", "owner@" + slug + ".test", "password", "wrong-password"), 401);
+        call(post("/api/auth/login"), null,
+                Map.of("tenantSlug", slug, "email", "owner@" + slug + ".test", "password", "password123"), 200);
+    }
+
+    @Test
+    void deletingProjectRemovesUploadedFilesFromStorage() throws Exception {
+        String token = registerAgency();
+        String projectId = createProject(token, "Cleanup");
+        String res = mvc.perform(multipart("/api/projects/" + projectId + "/files")
+                        .file(new MockMultipartFile("file", "doc.txt", "text/plain", "hello".getBytes()))
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String fileId = JsonPath.read(res, "$.id");
+        FileRecord record = fileRepository.findById(fileId).orElseThrow();
+        Path stored = Path.of(System.getProperty("java.io.tmpdir"), "velora-test-uploads", record.getStorageKey());
+        assertEquals(true, Files.exists(stored));
+
+        call(delete("/api/projects/" + projectId), token, null, 204);
+        assertFalse(Files.exists(stored));
+    }
+
+    @Test
+    void tenantLogoUrlMustBeHttpOrHttps() throws Exception {
+        String token = registerAgency();
+        call(put("/api/tenant"), token, Map.of("name", "Agency", "logoUrl", "javascript:alert(1)"), 400);
+        call(put("/api/tenant"), token, Map.of("name", "Agency", "logoUrl", "https://example.com/logo.png"), 200);
+    }
+
+    // ---------- helpers ----------
+
+    private String registerAgency() throws Exception {
+        return register("agency-" + UUID.randomUUID().toString().substring(0, 8));
+    }
+
+    private String register(String slug) throws Exception {
+        String res = call(post("/api/auth/register"), null,
+                Map.of("agencyName", slug, "slug", slug, "name", "Owner",
+                        "email", "owner@" + slug + ".test", "password", "password123"), 201);
+        return JsonPath.read(res, "$.token");
+    }
+
+    private String createProject(String token, String title) throws Exception {
+        return JsonPath.read(call(post("/api/projects"), token, Map.of("title", title), 201), "$.id");
+    }
+
+    private String call(MockHttpServletRequestBuilder req, String token, Object body, int expected) throws Exception {
+        if (token != null) {
+            req = req.header("Authorization", "Bearer " + token);
+        }
+        if (body != null) {
+            req = req.contentType(MediaType.APPLICATION_JSON).content(json.writeValueAsString(body));
+        }
+        return mvc.perform(req).andExpect(status().is(expected)).andReturn().getResponse().getContentAsString();
+    }
+}
