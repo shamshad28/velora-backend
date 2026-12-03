@@ -13,6 +13,8 @@ Errors always look like `{ "status": 404, "message": "Project not found", "field
 | POST | `/api/auth/register` | `{agencyName, slug, name, email, password}` | 201 `{token, userId, tenantId, name, role}`. Creates the workspace and its admin. |
 | POST | `/api/auth/login` | `{tenantSlug, email, password}` | 200 same as above. 401 if anything is wrong. |
 | POST | `/api/auth/accept-invite` | `{token, name, password}` | 200 same as above. Creates the client and adds them to the project. |
+| POST | `/api/auth/forgot-password` | `{tenantSlug, email}` | 200 `{message}`. Sends a 1-hour reset link (anti-enumeration). |
+| POST | `/api/auth/reset-password` | `{token, newPassword}` | 200 `{message}`. Updates password and consumes token. |
 
 ## Account and workspace
 

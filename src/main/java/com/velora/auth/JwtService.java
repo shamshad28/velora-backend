@@ -12,10 +12,12 @@ import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import java.util.Optional;
 import javax.crypto.SecretKey;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 @Service
+@Slf4j
 public class JwtService {
 
     private final SecretKey key;
@@ -24,6 +26,9 @@ public class JwtService {
     public JwtService(
             @Value("${velora.jwt.secret}") String secret,
             @Value("${velora.jwt.expiration-minutes}") long expirationMinutes) {
+        if (secret.startsWith("dev-only-secret") || secret.startsWith("change-me")) {
+            log.warn("Using default development JWT_SECRET. Override JWT_SECRET with a 32+ char random string in production.");
+        }
         this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.expirationMinutes = expirationMinutes;
     }

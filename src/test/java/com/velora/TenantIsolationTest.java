@@ -11,6 +11,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jayway.jsonpath.JsonPath;
+import com.velora.auth.PasswordResetToken;
+import com.velora.auth.PasswordResetTokenRepository;
 import com.velora.file.FileRecord;
 import com.velora.file.FileRepository;
 import java.nio.file.Files;
@@ -53,6 +55,7 @@ class TenantIsolationTest {
 
     @Autowired MockMvc mvc;
     @Autowired FileRepository fileRepository;
+    @Autowired PasswordResetTokenRepository resetTokenRepository;
     private final ObjectMapper json = new ObjectMapper();
 
     @Test
@@ -142,6 +145,46 @@ class TenantIsolationTest {
         String token = registerAgency();
         call(put("/api/tenant"), token, Map.of("name", "Agency", "logoUrl", "javascript:alert(1)"), 400);
         call(put("/api/tenant"), token, Map.of("name", "Agency", "logoUrl", "https://example.com/logo.png"), 200);
+    }
+
+    @Test
+    void disallowedFileTypesAreRejected() throws Exception {
+        String token = registerAgency();
+        String projectId = createProject(token, "Uploads");
+
+        mvc.perform(multipart("/api/projects/" + projectId + "/files")
+                        .file(new MockMultipartFile("file", "payload.html", "text/html", "<script>".getBytes()))
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isBadRequest());
+
+        mvc.perform(multipart("/api/projects/" + projectId + "/files")
+                        .file(new MockMultipartFile("file", "brief.pdf", "application/pdf", "%PDF-1.4".getBytes()))
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isCreated());
+    }
+
+    @Test
+    void passwordResetFlowWorksAndPreventsReuse() throws Exception {
+        String slug = "agency-" + UUID.randomUUID().toString().substring(0, 8);
+        register(slug);
+        String email = "owner@" + slug + ".test";
+
+        call(post("/api/auth/forgot-password"), null, Map.of("tenantSlug", slug, "email", email), 200);
+        List<PasswordResetToken> tokens = resetTokenRepository.findAll();
+        PasswordResetToken created = tokens.get(tokens.size() - 1);
+
+        call(post("/api/auth/reset-password"), null,
+                Map.of("token", created.getToken(), "newPassword", "newpass123"), 200);
+
+        // Old password rejected, new password accepted
+        call(post("/api/auth/login"), null,
+                Map.of("tenantSlug", slug, "email", email, "password", "password123"), 401);
+        call(post("/api/auth/login"), null,
+                Map.of("tenantSlug", slug, "email", email, "password", "newpass123"), 200);
+
+        // Reusing token rejected
+        call(post("/api/auth/reset-password"), null,
+                Map.of("token", created.getToken(), "newPassword", "another123"), 400);
     }
 
     // ---------- helpers ----------

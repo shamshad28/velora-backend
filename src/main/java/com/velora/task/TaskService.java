@@ -2,7 +2,9 @@ package com.velora.task;
 
 import com.velora.auth.CurrentUser;
 import com.velora.common.ApiException;
+import com.velora.project.Project;
 import com.velora.project.ProjectAccess;
+import com.velora.project.ProjectNotifier;
 import com.velora.task.TaskDtos.CreateTaskRequest;
 import com.velora.task.TaskDtos.TaskResponse;
 import com.velora.task.TaskDtos.UpdateTaskRequest;
@@ -17,6 +19,7 @@ public class TaskService {
 
     private final TaskRepository tasks;
     private final ProjectAccess access;
+    private final ProjectNotifier notifier;
 
     @Transactional
     public TaskResponse create(String projectId, CreateTaskRequest req) {
@@ -37,10 +40,17 @@ public class TaskService {
 
     @Transactional
     public TaskResponse update(String projectId, String taskId, UpdateTaskRequest req) {
-        access.require(projectId);
+        Project project = access.require(projectId);
         Task t = find(projectId, taskId);
+        boolean statusChanged = t.getStatus() != req.status();
         t.setTitle(req.title().trim());
         t.setStatus(req.status());
+        if (statusChanged) {
+            notifier.notifyProjectMembers(
+                    project,
+                    "Task status updated",
+                    "Task \"" + t.getTitle() + "\" moved to " + t.getStatus());
+        }
         return TaskResponse.from(t);
     }
 

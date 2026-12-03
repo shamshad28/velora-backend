@@ -5,8 +5,12 @@ import com.velora.auth.CurrentUser;
 import com.velora.common.ApiException;
 import com.velora.file.FileDtos.DownloadedFile;
 import com.velora.file.FileDtos.FileResponse;
+import com.velora.project.Project;
 import com.velora.project.ProjectAccess;
+import com.velora.project.ProjectNotifier;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.InvalidMediaTypeException;
 import org.springframework.http.MediaType;
@@ -18,27 +22,37 @@ import org.springframework.web.multipart.MultipartFile;
 @RequiredArgsConstructor
 public class FileService {
 
+    private static final Set<String> ALLOWED_EXTENSIONS = Set.of(
+            "pdf", "png", "jpg", "jpeg", "webp", "gif",
+            "txt", "csv", "md", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+            "zip", "fig", "xd", "psd", "ai");
+
     private final FileRepository files;
     private final StorageService storage;
     private final ProjectAccess access;
+    private final ProjectNotifier notifier;
 
     @Transactional
     public FileResponse upload(String projectId, MultipartFile file) {
-        access.require(projectId);
+        Project project = access.require(projectId);
         if (file.isEmpty()) {
             throw ApiException.badRequest("File is empty");
         }
+        String safeName = cleanName(file.getOriginalFilename());
+        validateAllowedExtension(safeName);
         AuthUser me = CurrentUser.get();
 
         FileRecord r = new FileRecord();
         r.setTenantId(me.tenantId());
         r.setProjectId(projectId);
         r.setUploadedBy(me.userId());
-        r.setName(cleanName(file.getOriginalFilename()));
+        r.setName(safeName);
         r.setContentType(cleanContentType(file.getContentType()));
         r.setSizeBytes(file.getSize());
         r.setStorageKey(storage.store(me.tenantId(), projectId, file));
-        return FileResponse.from(files.save(r));
+        FileRecord saved = files.save(r);
+        notifier.notifyProjectMembers(project, "New file uploaded", "A new file was uploaded: " + safeName);
+        return FileResponse.from(saved);
     }
 
     @Transactional(readOnly = true)
@@ -70,6 +84,16 @@ public class FileService {
     private FileRecord find(String projectId, String fileId) {
         return files.findByIdAndProjectIdAndTenantId(fileId, projectId, CurrentUser.tenantId())
                 .orElseThrow(() -> ApiException.notFound("File"));
+    }
+
+    private static void validateAllowedExtension(String filename) {
+        int dot = filename.lastIndexOf('.');
+        String ext = dot >= 0 && dot < filename.length() - 1
+                ? filename.substring(dot + 1).toLowerCase(Locale.ROOT)
+                : "";
+        if (!ALLOWED_EXTENSIONS.contains(ext)) {
+            throw ApiException.badRequest("File type not allowed. Allowed: " + String.join(", ", ALLOWED_EXTENSIONS));
+        }
     }
 
     private static String cleanName(String original) {

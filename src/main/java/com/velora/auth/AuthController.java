@@ -2,8 +2,11 @@ package com.velora.auth;
 
 import com.velora.auth.AuthDtos.AcceptInviteRequest;
 import com.velora.auth.AuthDtos.AuthResponse;
+import com.velora.auth.AuthDtos.ForgotPasswordRequest;
 import com.velora.auth.AuthDtos.LoginRequest;
+import com.velora.auth.AuthDtos.MessageResponse;
 import com.velora.auth.AuthDtos.RegisterRequest;
+import com.velora.auth.AuthDtos.ResetPasswordRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -34,5 +37,15 @@ public class AuthController {
     @PostMapping("/accept-invite")
     public AuthResponse acceptInvite(@Valid @RequestBody AcceptInviteRequest req) {
         return auth.acceptInvite(req);
+    }
+
+    @PostMapping("/forgot-password")
+    public MessageResponse forgotPassword(@Valid @RequestBody ForgotPasswordRequest req) {
+        return auth.forgotPassword(req);
+    }
+
+    @PostMapping("/reset-password")
+    public MessageResponse resetPassword(@Valid @RequestBody ResetPasswordRequest req) {
+        return auth.resetPassword(req);
     }
 }

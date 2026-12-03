@@ -25,5 +25,13 @@ public final class AuthDtos {
             @NotBlank @Size(max = 120) String name,
             @NotBlank @Size(min = 8, max = 72) String password) {}
 
+    public record ForgotPasswordRequest(@NotBlank String tenantSlug, @NotBlank @Email String email) {}
+
+    public record ResetPasswordRequest(
+            @NotBlank String token,
+            @NotBlank @Size(min = 8, max = 72) String newPassword) {}
+
+    public record MessageResponse(String message) {}
+
     public record AuthResponse(String token, String userId, String tenantId, String name, Role role) {}
 }
