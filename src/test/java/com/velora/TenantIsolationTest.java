@@ -44,6 +44,10 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers
 class TenantIsolationTest {
 
+    static {
+        VeloraApplication.normalizeTimeZone();
+    }
+
     @Container
     @ServiceConnection
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16");
