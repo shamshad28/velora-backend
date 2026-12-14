@@ -16,8 +16,8 @@ target/
 
 # Secrets - never commit
 .env
-.env.
-.env.example
+.env.*
+!.env.example
 application-local.yml
 
 # Uploaded files (local dev storage)

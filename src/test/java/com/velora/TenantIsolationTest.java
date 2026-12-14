@@ -2,6 +2,7 @@ package com.velora;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -46,24 +47,40 @@ class TenantIsolationTest {
         VeloraApplication.normalizeTimeZone();
     }
 
-    private static final PostgreSQLContainer<?> postgresContainer = startDockerPostgresIfAvailable();
-    private static final EmbeddedPostgres embeddedPostgres = postgresContainer == null ? startEmbeddedPostgres() : null;
+    private record TestDatabase(String url, String username, String password) {}
 
-    private static PostgreSQLContainer<?> startDockerPostgresIfAvailable() {
+    private static final TestDatabase DB = startDatabase();
+
+    private static TestDatabase startDatabase() {
+        TestDatabase docker = startDockerPostgresIfAvailable();
+        return docker != null ? docker : startEmbeddedPostgres();
+    }
+
+    @SuppressWarnings("resource") // Closed on startup failure or via JVM shutdown hook
+    private static TestDatabase startDockerPostgresIfAvailable() {
+        PostgreSQLContainer<?> container = null;
         try {
             if (!DockerClientFactory.instance().isDockerAvailable()) {
                 return null;
             }
-            PostgreSQLContainer<?> container = new PostgreSQLContainer<>("postgres:16");
+            container = new PostgreSQLContainer<>("postgres:16");
             container.start();
-            Runtime.getRuntime().addShutdownHook(new Thread(container::stop));
-            return container;
+            PostgreSQLContainer<?> started = container;
+            Runtime.getRuntime().addShutdownHook(new Thread(started::stop));
+            return new TestDatabase(started.getJdbcUrl(), started.getUsername(), started.getPassword());
         } catch (Throwable ignored) {
+            if (container != null) {
+                try {
+                    container.close();
+                } catch (Exception closeIgnored) {
+                }
+            }
             return null;
         }
     }
 
-    private static EmbeddedPostgres startEmbeddedPostgres() {
+    @SuppressWarnings("resource") // Closed via JVM shutdown hook
+    private static TestDatabase startEmbeddedPostgres() {
         try {
             EmbeddedPostgres pg = EmbeddedPostgres.builder().start();
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -72,7 +89,7 @@ class TenantIsolationTest {
                 } catch (Exception ignored) {
                 }
             }));
-            return pg;
+            return new TestDatabase(pg.getJdbcUrl("postgres", "postgres"), "postgres", "postgres");
         } catch (Exception e) {
             throw new IllegalStateException("Failed to start embedded PostgreSQL for tests", e);
         }
@@ -81,15 +98,9 @@ class TenantIsolationTest {
     @DynamicPropertySource
     static void props(DynamicPropertyRegistry r) {
         r.add("velora.storage.local-dir", () -> System.getProperty("java.io.tmpdir") + "/velora-test-uploads");
-        if (postgresContainer != null) {
-            r.add("spring.datasource.url", postgresContainer::getJdbcUrl);
-            r.add("spring.datasource.username", postgresContainer::getUsername);
-            r.add("spring.datasource.password", postgresContainer::getPassword);
-        } else {
-            r.add("spring.datasource.url", () -> embeddedPostgres.getJdbcUrl("postgres", "postgres"));
-            r.add("spring.datasource.username", () -> "postgres");
-            r.add("spring.datasource.password", () -> "postgres");
-        }
+        r.add("spring.datasource.url", DB::url);
+        r.add("spring.datasource.username", DB::username);
+        r.add("spring.datasource.password", DB::password);
     }
 
     @Autowired MockMvc mvc;
@@ -173,7 +184,7 @@ class TenantIsolationTest {
         String fileId = JsonPath.read(res, "$.id");
         FileRecord record = fileRepository.findById(fileId).orElseThrow();
         Path stored = Path.of(System.getProperty("java.io.tmpdir"), "velora-test-uploads", record.getStorageKey());
-        assertEquals(true, Files.exists(stored));
+        assertTrue(Files.exists(stored));
 
         call(delete("/api/projects/" + projectId), token, null, 204);
         assertFalse(Files.exists(stored));

@@ -30,7 +30,10 @@ public class LocalStorageService implements StorageService {
         String key = tenantId + "/" + projectId + "/" + UUID.randomUUID();
         Path target = resolve(key);
         try {
-            Files.createDirectories(target.getParent());
+            Path parent = target.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
             try (InputStream in = file.getInputStream()) {
                 Files.copy(in, target);
             }

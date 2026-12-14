@@ -11,6 +11,7 @@ import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.lang.NonNull;
 
 /**
  * Starts an embedded PostgreSQL instance for local development when the configured
@@ -22,7 +23,8 @@ final class LocalPostgresFallbackInitializer
     private static final Logger log = Logger.getLogger(LocalPostgresFallbackInitializer.class.getName());
 
     @Override
-    public void initialize(ConfigurableApplicationContext context) {
+    @SuppressWarnings("resource") // EmbeddedPostgres is kept alive for the app lifetime and closed on JVM shutdown.
+    public void initialize(@NonNull ConfigurableApplicationContext context) {
         ConfigurableEnvironment env = context.getEnvironment();
         String url = env.getProperty("spring.datasource.url", "");
         if (!targetsLocalPostgres(url) || isPortOpen("127.0.0.1", 5432, 300)) {
