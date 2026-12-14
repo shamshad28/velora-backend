@@ -19,6 +19,8 @@ public class VeloraApplication {
     }
 
     public static void main(String[] args) {
-        SpringApplication.run(VeloraApplication.class, args);
+        SpringApplication app = new SpringApplication(VeloraApplication.class);
+        app.addInitializers(new LocalPostgresFallbackInitializer());
+        app.run(args);
     }
 }

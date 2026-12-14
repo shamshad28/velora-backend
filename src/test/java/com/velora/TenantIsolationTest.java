@@ -20,41 +20,76 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
  * The most important tests in the project: they prove one agency can never touch another agency's data.
- * Needs Docker running (Testcontainers starts a throw-away Postgres).
+ * Uses Testcontainers (Postgres 16) when Docker is available, and falls back to EmbeddedPostgres when Docker is unavailable.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Testcontainers
 class TenantIsolationTest {
 
     static {
         VeloraApplication.normalizeTimeZone();
     }
 
-    @Container
-    @ServiceConnection
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16");
+    private static final PostgreSQLContainer<?> postgresContainer = startDockerPostgresIfAvailable();
+    private static final EmbeddedPostgres embeddedPostgres = postgresContainer == null ? startEmbeddedPostgres() : null;
+
+    private static PostgreSQLContainer<?> startDockerPostgresIfAvailable() {
+        try {
+            if (!DockerClientFactory.instance().isDockerAvailable()) {
+                return null;
+            }
+            PostgreSQLContainer<?> container = new PostgreSQLContainer<>("postgres:16");
+            container.start();
+            Runtime.getRuntime().addShutdownHook(new Thread(container::stop));
+            return container;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static EmbeddedPostgres startEmbeddedPostgres() {
+        try {
+            EmbeddedPostgres pg = EmbeddedPostgres.builder().start();
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                try {
+                    pg.close();
+                } catch (Exception ignored) {
+                }
+            }));
+            return pg;
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to start embedded PostgreSQL for tests", e);
+        }
+    }
 
     @DynamicPropertySource
     static void props(DynamicPropertyRegistry r) {
         r.add("velora.storage.local-dir", () -> System.getProperty("java.io.tmpdir") + "/velora-test-uploads");
+        if (postgresContainer != null) {
+            r.add("spring.datasource.url", postgresContainer::getJdbcUrl);
+            r.add("spring.datasource.username", postgresContainer::getUsername);
+            r.add("spring.datasource.password", postgresContainer::getPassword);
+        } else {
+            r.add("spring.datasource.url", () -> embeddedPostgres.getJdbcUrl("postgres", "postgres"));
+            r.add("spring.datasource.username", () -> "postgres");
+            r.add("spring.datasource.password", () -> "postgres");
+        }
     }
 
     @Autowired MockMvc mvc;
