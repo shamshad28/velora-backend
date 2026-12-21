@@ -29,11 +29,19 @@ public class MailService {
     }
 
     public void sendInvitation(String toEmail, String agencyName, String inviteLink) {
+        sendInvitation(toEmail, agencyName, inviteLink, null);
+    }
+
+    public void sendInvitation(String toEmail, String agencyName, String inviteLink, String loginLink) {
         String subject = agencyName + " invited you to a project on Velora";
+        String signInLine = loginLink != null && !loginLink.isBlank()
+                ? "\nSign in later at:\n" + loginLink + "\n"
+                : "";
         String body = "Hello,\n\n" + agencyName + " invited you to collaborate on a project.\n"
-                + "Accept your invitation here (valid for 7 days):\n" + inviteLink + "\n";
+                + "Accept your invitation here (valid for 7 days):\n" + inviteLink + "\n" + signInLine;
+        String loginSuffix = loginLink != null && !loginLink.isBlank() ? " | Login here: " + loginLink : "";
         sendOrLog(toEmail, subject, body, "[MAIL] To: " + toEmail + " | " + agencyName
-                + " invited you to a project | Accept here: " + inviteLink);
+                + " invited you to a project | Accept here: " + inviteLink + loginSuffix);
     }
 
     public void sendPasswordReset(String toEmail, String agencyName, String resetLink) {

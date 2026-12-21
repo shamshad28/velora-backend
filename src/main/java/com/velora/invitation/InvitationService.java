@@ -5,6 +5,7 @@ import com.velora.common.MailService;
 import com.velora.invitation.InvitationDtos.InvitationResponse;
 import com.velora.invitation.InvitationDtos.InviteCreatedResponse;
 import com.velora.project.ProjectAccess;
+import com.velora.tenant.Tenant;
 import com.velora.tenant.TenantRepository;
 import java.security.SecureRandom;
 import java.time.Instant;
@@ -43,9 +44,16 @@ public class InvitationService {
         inv.setExpiresAt(Instant.now().plus(7, ChronoUnit.DAYS));
         invitations.save(inv);
 
-        String link = frontendUrl + "/accept-invite?token=" + inv.getToken();
-        String agency = tenants.findById(tenantId).map(t -> t.getName()).orElse("Your agency");
-        mail.sendInvitation(inv.getEmail(), agency, link);
+        Tenant tenant = tenants.findById(tenantId).orElse(null);
+        String agency = tenant != null ? tenant.getName() : "Your agency";
+        String slug = tenant != null ? tenant.getSlug() : null;
+        String link = slug != null && !slug.isBlank()
+                ? frontendUrl + "/w/" + slug + "/accept-invite?token=" + inv.getToken()
+                : frontendUrl + "/accept-invite?token=" + inv.getToken();
+        String loginLink = slug != null && !slug.isBlank()
+                ? frontendUrl + "/w/" + slug + "/login"
+                : frontendUrl + "/login";
+        mail.sendInvitation(inv.getEmail(), agency, link, loginLink);
         return new InviteCreatedResponse(inv.getId(), inv.getEmail(), inv.getExpiresAt(), link);
     }
 

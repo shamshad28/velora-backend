@@ -17,4 +17,16 @@ public final class TenantDtos {
             return new TenantResponse(t.getId(), t.getName(), t.getSlug(), t.getLogoUrl());
         }
     }
+
+    public record PublicTenantResponse(String name, String logoUrl) {
+        private static final PublicTenantResponse GENERIC = new PublicTenantResponse("Velora", null);
+
+        public static PublicTenantResponse from(Tenant t) {
+            return new PublicTenantResponse(t.getName(), t.getLogoUrl());
+        }
+
+        public static PublicTenantResponse generic() {
+            return GENERIC;
+        }
+    }
 }

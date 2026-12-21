@@ -2,6 +2,7 @@ package com.velora;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -20,6 +21,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.Test;
@@ -36,8 +38,10 @@ import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.PostgreSQLContainer;
 
 /**
- * The most important tests in the project: they prove one agency can never touch another agency's data.
- * Uses Testcontainers (Postgres 16) when Docker is available, and falls back to EmbeddedPostgres when Docker is unavailable.
+ * The most important tests in the project: they prove one agency can never
+ * touch another agency's data.
+ * Uses Testcontainers (Postgres 16) when Docker is available, and falls back to
+ * EmbeddedPostgres when Docker is unavailable.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -47,7 +51,8 @@ class TenantIsolationTest {
         VeloraApplication.normalizeTimeZone();
     }
 
-    private record TestDatabase(String url, String username, String password) {}
+    private record TestDatabase(String url, String username, String password) {
+    }
 
     private static final TestDatabase DB = startDatabase();
 
@@ -98,14 +103,18 @@ class TenantIsolationTest {
     @DynamicPropertySource
     static void props(DynamicPropertyRegistry r) {
         r.add("velora.storage.local-dir", () -> System.getProperty("java.io.tmpdir") + "/velora-test-uploads");
+        r.add("velora.rate-limit.auth-per-minute", () -> "1000");
         r.add("spring.datasource.url", DB::url);
         r.add("spring.datasource.username", DB::username);
         r.add("spring.datasource.password", DB::password);
     }
 
-    @Autowired MockMvc mvc;
-    @Autowired FileRepository fileRepository;
-    @Autowired PasswordResetTokenRepository resetTokenRepository;
+    @Autowired
+    MockMvc mvc;
+    @Autowired
+    FileRepository fileRepository;
+    @Autowired
+    PasswordResetTokenRepository resetTokenRepository;
     private final ObjectMapper json = new ObjectMapper();
 
     @Test
@@ -127,8 +136,8 @@ class TenantIsolationTest {
         String tokenA = registerAgency();
         String projectId = createProject(tokenA, "Files");
         String res = mvc.perform(multipart("/api/projects/" + projectId + "/files")
-                        .file(new MockMultipartFile("file", "hello.txt", "text/plain", "hi".getBytes()))
-                        .header("Authorization", "Bearer " + tokenA))
+                .file(new MockMultipartFile("file", "hello.txt", "text/plain", "hi".getBytes()))
+                .header("Authorization", "Bearer " + tokenA))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         String fileId = JsonPath.read(res, "$.id");
 
@@ -142,7 +151,8 @@ class TenantIsolationTest {
         String p1 = createProject(admin, "Visible");
         String p2 = createProject(admin, "Hidden");
 
-        String invite = call(post("/api/projects/" + p1 + "/invitations"), admin, Map.of("email", "client@example.com"), 201);
+        String invite = call(post("/api/projects/" + p1 + "/invitations"), admin, Map.of("email", "client@example.com"),
+                201);
         String inviteToken = ((String) JsonPath.read(invite, "$.inviteLink")).split("token=")[1];
         String client = JsonPath.read(
                 call(post("/api/auth/accept-invite"), null,
@@ -178,8 +188,8 @@ class TenantIsolationTest {
         String token = registerAgency();
         String projectId = createProject(token, "Cleanup");
         String res = mvc.perform(multipart("/api/projects/" + projectId + "/files")
-                        .file(new MockMultipartFile("file", "doc.txt", "text/plain", "hello".getBytes()))
-                        .header("Authorization", "Bearer " + token))
+                .file(new MockMultipartFile("file", "doc.txt", "text/plain", "hello".getBytes()))
+                .header("Authorization", "Bearer " + token))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         String fileId = JsonPath.read(res, "$.id");
         FileRecord record = fileRepository.findById(fileId).orElseThrow();
@@ -203,13 +213,13 @@ class TenantIsolationTest {
         String projectId = createProject(token, "Uploads");
 
         mvc.perform(multipart("/api/projects/" + projectId + "/files")
-                        .file(new MockMultipartFile("file", "payload.html", "text/html", "<script>".getBytes()))
-                        .header("Authorization", "Bearer " + token))
+                .file(new MockMultipartFile("file", "payload.html", "text/html", "<script>".getBytes()))
+                .header("Authorization", "Bearer " + token))
                 .andExpect(status().isBadRequest());
 
         mvc.perform(multipart("/api/projects/" + projectId + "/files")
-                        .file(new MockMultipartFile("file", "brief.pdf", "application/pdf", "%PDF-1.4".getBytes()))
-                        .header("Authorization", "Bearer " + token))
+                .file(new MockMultipartFile("file", "brief.pdf", "application/pdf", "%PDF-1.4".getBytes()))
+                .header("Authorization", "Bearer " + token))
                 .andExpect(status().isCreated());
     }
 
@@ -237,6 +247,54 @@ class TenantIsolationTest {
                 Map.of("token", created.getToken(), "newPassword", "another123"), 400);
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void publicTenantBrandingReturnsOnlyNameAndLogoAndPreventsEnumeration() throws Exception {
+        String slug = "agency-" + UUID.randomUUID().toString().substring(0, 8);
+        String tokenA = register(slug);
+        call(put("/api/tenant"), tokenA,
+                Map.of("name", "Studio Pixel", "logoUrl", "https://example.com/pixel.png"), 200);
+
+        String publicKnown = call(get("/api/tenant/public/" + slug.toUpperCase()), null, null, 200);
+        Map<String, Object> knownMap = json.readValue(publicKnown, Map.class);
+        assertEquals(Set.of("name", "logoUrl"), knownMap.keySet());
+        assertEquals("Studio Pixel", knownMap.get("name"));
+        assertEquals("https://example.com/pixel.png", knownMap.get("logoUrl"));
+
+        // Unknown and malformed slugs return identical 200 generic fallback (no enumeration)
+        String publicUnknown = call(get("/api/tenant/public/unknown-workspace-999"), null, null, 200);
+        Map<String, Object> unknownMap = json.readValue(publicUnknown, Map.class);
+        assertEquals(Set.of("name", "logoUrl"), unknownMap.keySet());
+        assertEquals("Velora", unknownMap.get("name"));
+        assertNull(unknownMap.get("logoUrl"));
+
+        String publicMalformed = call(get("/api/tenant/public/bad$slug!"), null, null, 200);
+        Map<String, Object> malformedMap = json.readValue(publicMalformed, Map.class);
+        assertEquals("Velora", malformedMap.get("name"));
+        assertNull(malformedMap.get("logoUrl"));
+
+        // Tenant admin endpoints remain protected and isolated
+        call(get("/api/tenant"), null, null, 401);
+        String otherSlug = "other-" + UUID.randomUUID().toString().substring(0, 8);
+        String tokenB = register(otherSlug);
+        String tenantB = call(get("/api/tenant"), tokenB, null, 200);
+        assertEquals(otherSlug, JsonPath.read(tenantB, "$.name"));
+
+        String projectId = createProject(tokenA, "Client Branding Check");
+        String invite = call(post("/api/projects/" + projectId + "/invitations"), tokenA,
+                Map.of("email", "client-brand@example.com"), 201);
+        String inviteLink = JsonPath.read(invite, "$.inviteLink");
+        assertTrue(inviteLink.contains("/w/" + slug + "/accept-invite?token="),
+                "Expected branded invite link, got: " + inviteLink);
+
+        String inviteToken = inviteLink.split("token=")[1];
+        String clientToken = JsonPath.read(
+                call(post("/api/auth/accept-invite"), null,
+                        Map.of("token", inviteToken, "name", "Brand Client", "password", "password123"), 200),
+                "$.token");
+        call(put("/api/tenant"), clientToken, Map.of("name", "Hacked", "logoUrl", ""), 403);
+    }
+
     // ---------- helpers ----------
 
     private String registerAgency() throws Exception {
@@ -246,7 +304,8 @@ class TenantIsolationTest {
     private String register(String slug) throws Exception {
         String res = call(post("/api/auth/register"), null,
                 Map.of("agencyName", slug, "slug", slug, "name", "Owner",
-                        "email", "owner@" + slug + ".test", "password", "password123"), 201);
+                        "email", "owner@" + slug + ".test", "password", "password123"),
+                201);
         return JsonPath.read(res, "$.token");
     }
 
